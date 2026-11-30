@@ -1,63 +1,56 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertCircle,
-  Bot,
-  CheckCircle2,
-  Clock3,
-  Code2,
-  FileCode2,
-  GitBranch,
-  Github,
-  Layers3,
-  Loader2,
-  MessageSquareText,
-  Plus,
-  SearchCode,
-  Send,
-  Sparkles,
-  TerminalSquare,
+  AlertCircle, ArrowDown, ArrowRight, ArrowUp, BookOpen, Check,
+  ChevronDown, ChevronRight, Code2, Copy, ExternalLink, FileCode2,
+  FolderGit2, GitBranch, Github, Layers3, Loader2, MessageSquare,
+  PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, X,
 } from "lucide-react";
-import {
-  askRepository,
-  createRepository,
-  type AnswerSource,
-  type CodeRepoResponse,
-} from "./api/codepilotApi";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { askRepository, createRepository, type AnswerSource, type CodeRepoResponse } from "./api/codepilotApi";
 
-type ChatMessage = {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  sources?: AnswerSource[];
-};
-
-const SUGGESTED_QUESTIONS = [
-  "Explain the high-level architecture",
-  "What are the main backend modules?",
-  "Where does repository indexing happen?",
-  "Show the important classes for AI questions",
+type ChatMessage = { id: string; role: "user" | "assistant"; content: string; sources?: AnswerSource[] };
+const STARTERS = [
+  { icon: Layers3, title: "Understand the architecture", detail: "See how the pieces fit together", prompt: "Explain the high-level architecture of this repository." },
+  { icon: Code2, title: "Follow the implementation", detail: "Explore the core business logic", prompt: "What are the main modules and how do they work together?" },
+  { icon: GitBranch, title: "Trace the data flow", detail: "Follow a request through the code", prompt: "Trace a typical request through the controllers, services, and data layer." },
+  { icon: FileCode2, title: "Explore the tests", detail: "Find what is covered", prompt: "Explain the tests in this repository and the behavior they cover." },
 ];
-
-const STATUS_STYLES: Record<string, string> = {
-  READY: "border-emerald-200 bg-emerald-50 text-emerald-700",
-  FAILED: "border-rose-200 bg-rose-50 text-rose-700",
-  INDEXING: "border-amber-200 bg-amber-50 text-amber-800",
-  PARSING: "border-amber-200 bg-amber-50 text-amber-800",
-  CLONING: "border-amber-200 bg-amber-50 text-amber-800",
-  QUEUED: "border-sky-200 bg-sky-50 text-sky-700",
-  NOT_CONNECTED: "border-slate-200 bg-slate-100 text-slate-600",
+const STATUS_LABELS: Record<CodeRepoResponse["status"], string> = {
+  QUEUED: "Queued", CLONING: "Cloning", PARSING: "Reading files",
+  INDEXING: "Indexing", READY: "Ready", FAILED: "Failed",
 };
-
-function makeThreadId() {
-  return `chat-${crypto.randomUUID()}`;
+function makeThreadId() { return "chat-" + crypto.randomUUID(); }
+function repositoryName(repo: CodeRepoResponse | null) {
+  if (!repo) return "";
+  try { return new URL(repo.url).pathname.replace(/^\/|\/$/g, "").replace(/\.git$/, ""); }
+  catch { return repo.name; }
 }
-
-function formatStatus(status?: CodeRepoResponse["status"]) {
-  return status ?? "NOT_CONNECTED";
+function sourceUrl(repo: CodeRepoResponse | null, path: string) {
+  if (!repo) return undefined;
+  try {
+    const url = new URL(repo.url);
+    if (url.protocol !== "https:" || url.hostname !== "github.com") return undefined;
+    return url.origin + url.pathname.replace(/\/$/, "").replace(/\.git$/, "") +
+      "/blob/HEAD/" + path.split("/").map(encodeURIComponent).join("/");
+  } catch { return undefined; }
 }
-
-function compactId(value: string) {
-  return value.length > 18 ? `${value.slice(0, 18)}...` : value;
+function CopyAnswer({ content }: { content: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopied(true);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setCopied(false), 1800);
+    } catch { setCopied(false); }
+  }
+  return <button type="button" className="icon-button" title={copied ? "Copied" : "Copy answer"}
+    aria-label={copied ? "Answer copied" : "Copy answer"} onClick={() => void copy()}>
+    {copied ? <Check size={15} /> : <Copy size={15} />}
+  </button>;
 }
 
 export default function App() {
@@ -69,383 +62,187 @@ export default function App() {
   const [isCreatingRepo, setIsCreatingRepo] = useState(false);
   const [isAsking, setIsAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [showSources, setShowSources] = useState(false);
+  const bottom = useRef<HTMLDivElement>(null);
+  const repoInput = useRef<HTMLInputElement>(null);
+  const questionInput = useRef<HTMLTextAreaElement>(null);
+  const latestSources = useMemo(() =>
+    [...messages].reverse().find(message => message.role === "assistant")?.sources ?? [], [messages]);
+  const name = repositoryName(repo);
+  const canAsk = !!repo && repo.status === "READY" && !isAsking && !isCreatingRepo;
+  const answerCount = messages.filter(message => message.role === "assistant").length;
 
-  const latestSources = useMemo(() => {
-    const assistantMessages = messages.filter(
-      (message) => message.role === "assistant",
-    );
-    return assistantMessages[assistantMessages.length - 1]?.sources ?? [];
-  }, [messages]);
-
-  const assistantCount = messages.filter(
-    (message) => message.role === "assistant",
-  ).length;
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }, [messages, isAsking]);
+  useEffect(() => {
+    if (!questionInput.current) return;
+    questionInput.current.style.height = "auto";
+    questionInput.current.style.height = Math.min(questionInput.current.scrollHeight, 160) + "px";
+  }, [question]);
+  useEffect(() => {
+    if (!sidebarOpen && !showSources) return;
+    function close(event: KeyboardEvent) {
+      if (event.key === "Escape") { setSidebarOpen(false); setShowSources(false); }
+    }
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [sidebarOpen, showSources]);
 
   async function handleCreateRepo(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-
-    if (!repoUrl.trim()) {
-      setError("Repository URL is required.");
-      return;
-    }
-
+    if (!repoUrl.trim() || isCreatingRepo || isAsking) return;
     setIsCreatingRepo(true);
     setError(null);
-
     try {
       const createdRepo = await createRepository(repoUrl.trim());
       setRepo(createdRepo);
       setThreadId(makeThreadId());
       setMessages([]);
-    } catch (caughtError) {
-      setError(
-        caughtError instanceof Error
-          ? caughtError.message
-          : "Unable to create repository.",
-      );
-    } finally {
-      setIsCreatingRepo(false);
-    }
+      setQuestion("");
+      if (createdRepo.status === "FAILED") setError(createdRepo.errorMessage || "Repository indexing failed. Try connecting again.");
+      else setSidebarOpen(false);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to connect the repository. Try again.");
+    } finally { setIsCreatingRepo(false); }
   }
-
-  async function submitQuestion(nextQuestion: string) {
-    if (!repo) {
-      setError("Create or select a repository first.");
-      return;
-    }
-
-    if (!nextQuestion.trim()) {
-      setError("Question is required.");
-      return;
-    }
-
-    const userMessage: ChatMessage = {
-      id: crypto.randomUUID(),
-      role: "user",
-      content: nextQuestion.trim(),
-    };
-
-    setMessages((current) => [...current, userMessage]);
+  async function submitQuestion(value: string) {
+    if (!canAsk || !repo || !value.trim()) return;
+    const userMessage: ChatMessage = { id: crypto.randomUUID(), role: "user", content: value.trim() };
+    setMessages(current => [...current, userMessage]);
     setQuestion("");
     setIsAsking(true);
     setError(null);
-
     try {
       const response = await askRepository(repo.id, userMessage.content, threadId);
-      const assistantMessage: ChatMessage = {
-        id: crypto.randomUUID(),
-        role: "assistant",
-        content: response.answer,
-        sources: response.sources,
-      };
-
-      setMessages((current) => [...current, assistantMessage]);
-    } catch (caughtError) {
-      setError(
-        caughtError instanceof Error
-          ? caughtError.message
-          : "Unable to ask CodePilot.",
-      );
-    } finally {
-      setIsAsking(false);
-    }
+      setMessages(current => [...current, {
+        id: crypto.randomUUID(), role: "assistant", content: response.answer, sources: response.sources,
+      }]);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to get an answer. Try again.");
+      setQuestion(value);
+    } finally { setIsAsking(false); }
+  }
+  function newConversation() {
+    if (isAsking || isCreatingRepo) return;
+    setMessages([]); setQuestion(""); setThreadId(makeThreadId()); setError(null);
+  }
+  function chooseStarter(prompt: string) {
+    setQuestion(prompt);
+    if (!repo) { setSidebarOpen(true); requestAnimationFrame(() => repoInput.current?.focus()); }
+    else questionInput.current?.focus();
   }
 
-  function handleAsk(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    void submitQuestion(question);
-  }
-
-  const status = formatStatus(repo?.status);
-
-  return (
-    <main className="min-h-screen bg-slate-950 text-slate-100">
-      <div className="flex min-h-screen flex-col bg-[radial-gradient(circle_at_top_left,rgba(20,184,166,0.22),transparent_34%),linear-gradient(135deg,#020617_0%,#0f172a_42%,#111827_100%)]">
-        <header className="flex h-16 shrink-0 items-center justify-between border-b border-white/10 bg-slate-950/70 px-6 backdrop-blur-xl">
-          <div className="flex items-center gap-3">
-            <div className="grid h-10 w-10 place-items-center rounded-lg bg-teal-400 text-slate-950 shadow-lg shadow-teal-950/40">
-              <Code2 size={22} />
+  const sourcesContent = <>
+    <div className="panel-heading">
+      <div className="flex items-center gap-2"><BookOpen size={16} /><h2>Sources</h2><span className="count">{latestSources.length}</span></div>
+      <button className="icon-button sources-close" title="Close sources" aria-label="Close sources" onClick={() => setShowSources(false)}><X size={17} /></button>
+    </div>
+    <div className="source-content">
+      {latestSources.length === 0 ? <div className="source-empty">
+        <div className="file-stack"><FileCode2 size={24} strokeWidth={1.4} /></div>
+        <h3>No references yet</h3>
+        <p>File references from your latest answer will appear here.</p>
+      </div> : <>
+        <p className="section-caption">Referenced in the latest answer</p>
+        <ul className="source-list">{latestSources.map((source, index) => {
+          const href = sourceUrl(repo, source.path);
+          const filename = source.path.split("/").pop();
+          return <li key={source.path + index}>
+            <div className="source-file-icon"><FileCode2 size={17} /></div>
+            <div className="min-w-0 flex-1">
+              {href ? <a href={href} target="_blank" rel="noreferrer" className="source-name">{filename}<ExternalLink size={12} /></a> : <strong className="source-name">{filename}</strong>}
+              <p className="source-path">{source.path}</p>
+              <span className="language-label">{source.language}</span>
             </div>
-            <div>
-              <h1 className="text-lg font-semibold tracking-normal text-white">
-                CodePilot
-              </h1>
-              <p className="text-xs font-medium text-slate-400">
-                AI repository intelligence
-              </p>
-            </div>
-          </div>
+          </li>;
+        })}</ul>
+      </>}
+    </div>
+    <div className="source-footer"><GitBranch size={14} /><span>{repo ? name : "No repository connected"}</span></div>
+  </>;
 
-          <div className="hidden items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-300 shadow-sm md:flex">
-            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_0_4px_rgba(52,211,153,0.12)]" />
-            Spring Boot API
-            <span className="text-slate-500">localhost:8080</span>
-          </div>
-        </header>
-
-        <div className="grid min-h-0 flex-1 grid-cols-1 xl:grid-cols-[380px_minmax(0,1fr)_360px]">
-          <aside className="border-b border-white/10 bg-slate-950/45 p-5 backdrop-blur-xl xl:border-b-0 xl:border-r">
-            <section className="rounded-xl border border-white/10 bg-white/[0.06] p-4 shadow-2xl shadow-black/20">
-              <div className="mb-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Github size={18} className="text-teal-300" />
-                  <h2 className="text-sm font-semibold text-white">
-                    Repository Intake
-                  </h2>
-                </div>
-                <span className="rounded-full border border-teal-300/20 bg-teal-300/10 px-2.5 py-1 text-[11px] font-semibold text-teal-200">
-                  RAG Enabled
-                </span>
-              </div>
-
-              <form className="space-y-3" onSubmit={handleCreateRepo}>
-                <label
-                  className="block text-xs font-semibold uppercase text-slate-400"
-                  htmlFor="repo-url"
-                >
-                  GitHub repository URL
-                </label>
-                <div className="grid grid-cols-[minmax(0,1fr)_44px] gap-2">
-                  <input
-                    id="repo-url"
-                    value={repoUrl}
-                    onChange={(event) => setRepoUrl(event.target.value)}
-                    placeholder="https://github.com/org/repository"
-                    className="h-11 min-w-0 rounded-lg border border-white/10 bg-slate-950/70 px-3 text-sm text-white outline-none ring-0 transition placeholder:text-slate-600 focus:border-teal-300/60 focus:ring-4 focus:ring-teal-400/10"
-                  />
-                  <button
-                    className="grid h-11 w-11 place-items-center rounded-lg bg-teal-300 text-slate-950 shadow-lg shadow-teal-950/30 transition hover:-translate-y-0.5 hover:bg-teal-200 disabled:hover:translate-y-0"
-                    type="submit"
-                    disabled={isCreatingRepo}
-                    title="Add repository"
-                  >
-                    {isCreatingRepo ? (
-                      <Loader2 className="animate-spin" size={18} />
-                    ) : (
-                      <Plus size={18} />
-                    )}
-                  </button>
-                </div>
-              </form>
-
-              <div className="mt-5 rounded-lg border border-white/10 bg-slate-950/55 p-4">
-                <div className="mb-3 flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-semibold uppercase text-slate-500">
-                      Current repository
-                    </p>
-                    <h3 className="mt-1 truncate text-sm font-semibold text-white">
-                      {repo?.name ?? "No repository selected"}
-                    </h3>
-                  </div>
-                  <span
-                    className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold ${STATUS_STYLES[status]}`}
-                  >
-                    {status}
-                  </span>
-                </div>
-                <p className="break-all text-xs leading-5 text-slate-400">
-                  {repo?.url ?? "Submit a repository URL to clone and index it."}
-                </p>
-              </div>
-            </section>
-
-            <section className="mt-4 grid grid-cols-3 gap-3">
-              <div className="rounded-xl border border-white/10 bg-white/[0.05] p-3">
-                <Layers3 size={17} className="mb-3 text-cyan-300" />
-                <p className="text-[11px] font-medium text-slate-500">Answers</p>
-                <strong className="text-lg text-white">{assistantCount}</strong>
-              </div>
-              <div className="rounded-xl border border-white/10 bg-white/[0.05] p-3">
-                <FileCode2 size={17} className="mb-3 text-violet-300" />
-                <p className="text-[11px] font-medium text-slate-500">Sources</p>
-                <strong className="text-lg text-white">{latestSources.length}</strong>
-              </div>
-              <div className="rounded-xl border border-white/10 bg-white/[0.05] p-3">
-                <Clock3 size={17} className="mb-3 text-amber-300" />
-                <p className="text-[11px] font-medium text-slate-500">Session</p>
-                <strong className="block truncate text-sm text-white">
-                  {compactId(threadId)}
-                </strong>
-              </div>
-            </section>
-
-            <section className="mt-4 rounded-xl border border-white/10 bg-white/[0.05] p-4">
-              <div className="mb-3 flex items-center gap-2">
-                <Sparkles size={18} className="text-amber-300" />
-                <h2 className="text-sm font-semibold text-white">Prompt Starters</h2>
-              </div>
-              <div className="grid gap-2">
-                {SUGGESTED_QUESTIONS.map((prompt) => (
-                  <button
-                    key={prompt}
-                    type="button"
-                    disabled={!repo || isAsking}
-                    onClick={() => void submitQuestion(prompt)}
-                    className="rounded-lg border border-white/10 bg-slate-950/45 px-3 py-2.5 text-left text-sm text-slate-300 transition hover:border-teal-300/40 hover:bg-teal-300/10 hover:text-white disabled:hover:border-white/10 disabled:hover:bg-slate-950/45 disabled:hover:text-slate-300"
-                  >
-                    {prompt}
-                  </button>
-                ))}
-              </div>
-            </section>
-          </aside>
-
-          <section className="flex min-h-[680px] min-w-0 flex-col border-b border-white/10 bg-slate-900/30 xl:border-b-0">
-            <div className="flex items-start justify-between gap-4 border-b border-white/10 px-5 py-4">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <MessageSquareText size={18} className="text-teal-300" />
-                  <h2 className="text-base font-semibold text-white">
-                    Repository Chat
-                  </h2>
-                </div>
-                <p className="mt-1 truncate text-sm text-slate-400">
-                  {repo
-                    ? `Connected to ${repo.name}`
-                    : "Add a repository to begin analysis."}
-                </p>
-              </div>
-              <div className="hidden rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-400 lg:block">
-                {threadId}
-              </div>
-            </div>
-
-            {error ? (
-              <div className="mx-5 mt-4 flex items-center gap-2 rounded-lg border border-rose-400/20 bg-rose-400/10 px-3 py-2.5 text-sm text-rose-100">
-                <AlertCircle size={17} />
-                <span>{error}</span>
-              </div>
-            ) : null}
-
-            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto px-5 py-5">
-              {messages.length === 0 ? (
-                <div className="grid h-full place-items-center">
-                  <div className="max-w-xl rounded-2xl border border-white/10 bg-white/[0.06] p-8 text-center shadow-2xl shadow-black/20">
-                    <div className="mx-auto grid h-16 w-16 place-items-center rounded-xl bg-teal-300 text-slate-950 shadow-lg shadow-teal-950/30">
-                      <SearchCode size={32} />
-                    </div>
-                    <h3 className="mt-5 text-xl font-semibold text-white">
-                      Ask precise questions about any indexed repository
-                    </h3>
-                    <p className="mt-3 text-sm leading-6 text-slate-400">
-                      CodePilot searches stored source files, uses LangGraph tools,
-                      and returns answers with evidence paths from the repository.
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                messages.map((message) => (
-                  <article
-                    className={`max-w-[880px] rounded-xl border px-4 py-3 shadow-xl shadow-black/10 ${
-                      message.role === "user"
-                        ? "ml-auto border-teal-300/20 bg-teal-300 text-slate-950"
-                        : "mr-auto border-white/10 bg-white/[0.07] text-slate-100"
-                    }`}
-                    key={message.id}
-                  >
-                    <div
-                      className={`mb-2 flex items-center gap-2 text-xs font-bold uppercase ${
-                        message.role === "user"
-                          ? "text-teal-950/70"
-                          : "text-teal-300"
-                      }`}
-                    >
-                      {message.role === "user" ? (
-                        <TerminalSquare size={15} />
-                      ) : (
-                        <Bot size={15} />
-                      )}
-                      <span>{message.role === "user" ? "You" : "CodePilot"}</span>
-                    </div>
-                    <p className="whitespace-pre-wrap text-sm leading-6">
-                      {message.content}
-                    </p>
-                  </article>
-                ))
-              )}
-
-              {isAsking ? (
-                <article className="mr-auto max-w-[620px] rounded-xl border border-white/10 bg-white/[0.07] px-4 py-3 text-slate-100 shadow-xl shadow-black/10">
-                  <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase text-teal-300">
-                    <Loader2 className="animate-spin" size={15} />
-                    <span>CodePilot</span>
-                  </div>
-                  <p className="text-sm leading-6 text-slate-300">
-                    Analyzing repository context and tool results...
-                  </p>
-                </article>
-              ) : null}
-            </div>
-
-            <form className="border-t border-white/10 p-5" onSubmit={handleAsk}>
-              <div className="grid grid-cols-[minmax(0,1fr)_48px] gap-3 rounded-xl border border-white/10 bg-slate-950/70 p-2 shadow-2xl shadow-black/20">
-                <input
-                  value={question}
-                  onChange={(event) => setQuestion(event.target.value)}
-                  placeholder="Ask about controllers, services, indexing, tests, or a specific file"
-                  disabled={!repo || isAsking}
-                  className="h-12 min-w-0 rounded-lg border-0 bg-transparent px-3 text-sm text-white outline-none placeholder:text-slate-600"
-                />
-                <button
-                  className="grid h-12 w-12 place-items-center rounded-lg bg-teal-300 text-slate-950 transition hover:-translate-y-0.5 hover:bg-teal-200 disabled:hover:translate-y-0"
-                  type="submit"
-                  disabled={!repo || isAsking}
-                  title="Send question"
-                >
-                  {isAsking ? (
-                    <Loader2 className="animate-spin" size={18} />
-                  ) : (
-                    <Send size={18} />
-                  )}
-                </button>
-              </div>
-            </form>
-          </section>
-
-          <aside className="bg-slate-950/55 p-5 backdrop-blur-xl">
-            <div className="mb-4 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <GitBranch size={18} className="text-teal-300" />
-                <h2 className="text-sm font-semibold text-white">Evidence</h2>
-              </div>
-              {latestSources.length > 0 ? (
-                <CheckCircle2 size={18} className="text-emerald-300" />
-              ) : null}
-            </div>
-
-            {latestSources.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-white/15 bg-white/[0.04] p-6 text-center">
-                <FileCode2 className="mx-auto text-slate-500" size={30} />
-                <p className="mt-3 text-sm leading-6 text-slate-400">
-                  Source files from the latest answer will appear here.
-                </p>
-              </div>
-            ) : (
-              <ul className="grid gap-3">
-                {latestSources.map((source, index) => (
-                  <li
-                    className="grid grid-cols-[34px_minmax(0,1fr)] gap-3 rounded-xl border border-white/10 bg-white/[0.06] p-3 shadow-xl shadow-black/10"
-                    key={`${source.path}-${source.language}`}
-                  >
-                    <span className="grid h-8 w-8 place-items-center rounded-lg bg-teal-300/15 text-xs font-bold text-teal-200">
-                      {index + 1}
-                    </span>
-                    <div className="min-w-0">
-                      <strong className="block break-words text-sm font-semibold leading-5 text-white">
-                        {source.path}
-                      </strong>
-                      <span className="mt-2 inline-flex rounded-full border border-white/10 bg-slate-950/60 px-2 py-1 text-[11px] font-semibold text-slate-300">
-                        {source.language}
-                      </span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </aside>
-        </div>
+  return <div className="app-shell">
+    <a className="skip-link" href="#conversation">Skip to conversation</a>
+    <header className="app-header">
+      <a className="brand" href="/" aria-label="CodePilot workspace"><span className="brand-mark"><Code2 size={23} strokeWidth={2.3} /></span><span>CodePilot<span className="brand-ai">AI</span></span></a>
+      <div className="header-divider" />
+      <span className="workspace-label">Repository workspace</span>
+      <div className="header-end"><span className="session-label"><span className="neutral-dot" />{repo ? "Repository connected" : "No repository connected"}</span>
+        <a href="https://github.com" target="_blank" rel="noreferrer" className="icon-button github-link" title="Open GitHub" aria-label="Open GitHub"><Github size={18} /></a>
       </div>
-    </main>
-  );
+    </header>
+    <div className="workspace-grid">
+      {sidebarOpen && <button className="mobile-backdrop" onClick={() => setSidebarOpen(false)} aria-label="Close repository panel" />}
+      <aside className={"repository-panel " + (sidebarOpen ? "is-open" : "")} aria-label="Repository">
+        <div className="panel-heading"><span>Workspace</span><button className="icon-button sidebar-close" title="Close repository panel" aria-label="Close repository panel" onClick={() => setSidebarOpen(false)}><PanelLeftClose size={17} /></button><FolderGit2 className="desktop-folder" size={16} /></div>
+        <div className="repository-body">
+          <div className="active-navigation"><MessageSquare size={16} /><span>Repository chat</span><span className="nav-indicator" /></div>
+          <div className="sidebar-section-heading"><h2>Repository</h2><Github size={15} /></div>
+          <form onSubmit={handleCreateRepo}>
+            <label htmlFor="repo-url" className="field-label">GitHub URL</label>
+            <div className="repo-input-wrap"><input ref={repoInput} id="repo-url" type="url" required value={repoUrl} onChange={event => setRepoUrl(event.target.value)} placeholder="https://github.com/owner/repo" disabled={isCreatingRepo || isAsking} autoComplete="url" /></div>
+            <button type="submit" className="connect-button" disabled={isCreatingRepo || isAsking || !repoUrl.trim()}>
+              {isCreatingRepo ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}
+              {isCreatingRepo ? "Connecting repository..." : repo ? "Connect repository" : "Connect repository"}
+              {!isCreatingRepo && <ArrowRight size={14} className="ml-auto" />}
+            </button>
+          </form>
+          {repo ? <div className="connected-repository">
+            <div className="flex items-start gap-2"><FolderGit2 size={18} className="mt-0.5 shrink-0 text-[var(--accent)]" /><div className="min-w-0"><strong>{name.split("/").pop()}</strong><p>{name.split("/").slice(0, -1).join("/")}</p></div></div>
+            <div className={"repo-status status-" + repo.status.toLowerCase()}><span />{STATUS_LABELS[repo.status]}</div>
+            <a href={repo.url.startsWith("https://github.com/") ? repo.url : undefined} target="_blank" rel="noreferrer" className="repo-external">View on GitHub<ExternalLink size={12} /></a>
+          </div> : <div className="repository-placeholder"><FolderGit2 size={19} /><span>No repository selected</span></div>}
+          <div className="sidebar-section-heading conversation-heading"><h2>Conversation</h2><button className="icon-button" title="New conversation" aria-label="New conversation" disabled={isAsking || isCreatingRepo || messages.length === 0} onClick={newConversation}><Plus size={16} /></button></div>
+          <div className="thread-item"><MessageSquare size={14} /><span>{messages[0]?.content || "New conversation"}</span></div>
+        </div>
+        <div className="sidebar-bottom"><span className="small-brand"><Code2 size={16} />CodePilot</span><span className="version-label">Workspace</span></div>
+      </aside>
+      <main className="conversation-panel" id="conversation">
+        <div className="conversation-toolbar">
+          <button className="icon-button sidebar-open" title="Open repository panel" aria-label="Open repository panel" onClick={() => setSidebarOpen(true)}><PanelLeftOpen size={18} /></button>
+          <span className="breadcrumb"><FolderGit2 size={16} /><span>{repo ? name : "Workspace"}</span><ChevronRight size={13} /><strong>Chat</strong></span>
+          <div className="flex items-center gap-2"><button className="icon-button" title="New conversation" aria-label="Reset conversation" onClick={newConversation} disabled={isAsking || isCreatingRepo || messages.length === 0}><RotateCcw size={15} /></button><button className="sources-toggle" onClick={() => setShowSources(value => !value)} aria-expanded={showSources}><BookOpen size={15} />Sources<span className="count">{latestSources.length}</span></button></div>
+        </div>
+        <div className="conversation-scroll">
+          {messages.length === 0 ? <div className="welcome-state">
+            <img className="source-art" src="/source-lines.png" width="360" height="144" alt="" />
+            <div className="welcome-wordmark"><Code2 size={18} />CodePilot</div>
+            <h1>Your codebase, understood.</h1>
+            <p className="welcome-description">{repo ? "A fresh perspective on " + name + "." : "Every repository has a story. Find yours in the code."}</p>
+            <div className="starter-grid">{STARTERS.map(({ icon: Icon, title, detail, prompt }) => <button key={title} className="starter" disabled={isCreatingRepo || isAsking} onClick={() => chooseStarter(prompt)}>
+              <Icon size={19} strokeWidth={1.6} /><span><strong>{title}</strong><small>{detail}</small></span><ArrowUp size={14} className="starter-arrow" />
+            </button>)}</div>
+            {!repo && <button className="welcome-connect" onClick={() => { setSidebarOpen(true); repoInput.current?.focus(); }}><Github size={14} />Connect a repository to begin<ArrowRight size={13} /></button>}
+          </div> : <div className="message-list">
+            {messages.map(message => <article className={"message message-" + message.role} key={message.id}>
+              <div className={"message-avatar " + message.role}>{message.role === "assistant" ? <Code2 size={17} /> : "Y"}</div>
+              <div className="message-body"><div className="message-heading"><strong>{message.role === "assistant" ? "CodePilot" : "You"}</strong>{message.role === "assistant" && <span className="answer-label">Repository answer</span>}</div>
+                {message.role === "assistant" ? <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: props => <a {...props} target="_blank" rel="noreferrer" /> }}>{message.content}</ReactMarkdown></div> : <p className="user-content">{message.content}</p>}
+                {message.role === "assistant" && <div className="answer-footer"><span><FileCode2 size={13} />{message.sources?.length ?? 0} source {(message.sources?.length ?? 0) === 1 ? "file" : "files"}</span><CopyAnswer content={message.content} /></div>}
+              </div>
+            </article>)}
+            {isAsking && <div className="message" role="status"><div className="message-avatar assistant"><Code2 size={17} /></div><div className="message-body"><div className="message-heading"><strong>CodePilot</strong></div><p className="thinking"><Loader2 size={14} className="animate-spin" />Reading your repository...</p></div></div>}
+            <div ref={bottom} />
+          </div>}
+        </div>
+        <div className="composer-region">
+          {error && <div className="error-notice" role="alert"><AlertCircle size={16} className="shrink-0 mt-0.5" /><span>{error}</span><button className="icon-button" title="Dismiss error" aria-label="Dismiss error" onClick={() => setError(null)}><X size={15} /></button></div>}
+          {repo && repo.status !== "READY" && !error && <div className="indexing-notice" role="status"><AlertCircle size={15} /><span>{repo.status === "FAILED" ? "Indexing failed. Connect the repository again to retry." : STATUS_LABELS[repo.status] + ". The repository is not ready for questions yet."}</span></div>}
+          <form className="composer" onSubmit={event => { event.preventDefault(); void submitQuestion(question); }}>
+            <label className="sr-only" htmlFor="question">Question about your repository</label>
+            <textarea ref={questionInput} id="question" rows={1} value={question} onChange={event => setQuestion(event.target.value)} placeholder={repo ? "Ask anything about this repository..." : "What would you like to understand?"} disabled={isAsking || isCreatingRepo} onKeyDown={event => {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submitQuestion(question); }
+            }} />
+            <div className="composer-bottom"><span className="composer-context"><FolderGit2 size={14} /><span>{repo ? name.split("/").pop() : "No repository connected"}</span><ChevronDown size={12} /></span><button className="send-button" type="submit" disabled={!canAsk || !question.trim()} title="Send question" aria-label="Send question">{isAsking ? <Loader2 size={17} className="animate-spin" /> : <ArrowUp size={18} />}</button></div>
+          </form>
+          <div className="composer-caption"><span>Answers can be imperfect. Check the source.</span><span className="answer-count">{answerCount} {answerCount === 1 ? "answer" : "answers"} in this conversation</span></div>
+        </div>
+      </main>
+      {showSources && <button className="sources-backdrop" aria-label="Close sources" onClick={() => setShowSources(false)} />}
+      <aside className={"sources-panel " + (showSources ? "is-open" : "")} aria-label="Answer sources">{sourcesContent}</aside>
+    </div>
+    <footer className="statusbar"><span><GitBranch size={12} />{repo ? name : "No repository selected"}</span><span className="statusbar-right">{isCreatingRepo ? "Connecting" : isAsking ? "Generating answer" : repo ? STATUS_LABELS[repo.status] : "Not connected"}<span className={"status-dot " + (repo?.status === "READY" ? "ready" : "")} /></span></footer>
+  </div>;
 }
