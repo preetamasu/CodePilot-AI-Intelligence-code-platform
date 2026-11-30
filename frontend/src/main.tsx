@@ -1,10 +1,10 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import Welcome from "./Welcome";
+import SessionApp from "./SessionApp";
 import "./styles.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <Welcome />
+    <SessionApp />
   </React.StrictMode>,
 );

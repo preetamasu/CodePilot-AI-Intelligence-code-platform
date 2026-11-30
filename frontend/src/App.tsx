@@ -53,7 +53,7 @@ function CopyAnswer({ content }: { content: string }) {
   </button>;
 }
 
-export default function App() {
+export default function App({ onSignOut, signingOut }: { onSignOut: () => void; signingOut: boolean }) {
   const [repoUrl, setRepoUrl] = useState("");
   const [repo, setRepo] = useState<CodeRepoResponse | null>(null);
   const [threadId, setThreadId] = useState(makeThreadId);
@@ -170,6 +170,7 @@ export default function App() {
       <div className="header-divider" />
       <span className="workspace-label">Repository workspace</span>
       <div className="header-end"><span className="session-label"><span className="neutral-dot" />{repo ? "Repository connected" : "No repository connected"}</span>
+        <button className="public-nav-link" onClick={onSignOut} disabled={signingOut}>{signingOut ? "Signing out…" : "Sign out"}</button>
         <a href="https://github.com" target="_blank" rel="noreferrer" className="icon-button github-link" title="Open GitHub" aria-label="Open GitHub"><Github size={18} /></a>
       </div>
     </header>

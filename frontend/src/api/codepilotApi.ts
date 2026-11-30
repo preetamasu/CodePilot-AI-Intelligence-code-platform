@@ -26,19 +26,66 @@ export type FastApiResponse = {
   thread_id: string;
 };
 
-const API_BASE_URL =
-  import.meta.env.VITE_CODEPILOT_API_BASE_URL ?? "http://localhost:8080";
+// Production requests stay on the frontend origin; Vercel proxies them to Spring Boot.
+const API_BASE_URL = "";
+let csrfToken: string | undefined;
+
+export type AuthStatus = { authenticated: boolean; csrfToken: string };
+
+export async function getAuthStatus(signal?: AbortSignal): Promise<AuthStatus> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/auth/status`, {
+    credentials: "include", cache: "no-store", signal,
+  });
+  if (!response.ok) throw new Error("Unable to check your session. Please try again.");
+  const status: AuthStatus = await response.json();
+  if (typeof status.authenticated !== "boolean" || !status.csrfToken) {
+    throw new Error("The backend returned an invalid session response.");
+  }
+  csrfToken = status.csrfToken;
+  return status;
+}
+
+export function startLogin() {
+  window.location.assign(`${API_BASE_URL}/oauth2/authorization/cognito`);
+}
+
+export async function signOut() {
+  await getAuthStatus();
+  const response = await fetch(`${API_BASE_URL}/logout`, {
+    method: "POST", credentials: "include", headers: { "X-CSRF-TOKEN": csrfToken! },
+  });
+  if (!response.ok) throw new Error("Unable to sign out. Please try again.");
+  csrfToken = undefined;
+  // End Cognito's browser session as well as the Spring Boot session.
+  const logout = new URL("https://us-east-1mbaixjwkd.auth.us-east-1.amazoncognito.com/logout");
+  logout.searchParams.set("client_id", "5t6nri4m9slcnlra4gm0lcu3lq");
+  logout.searchParams.set("logout_uri", "https://code-pilot-ai-intelligence-code-pla.vercel.app/");
+  window.location.assign(logout.toString());
+}
 
 async function request<T>(path: string, init: RequestInit): Promise<T> {
+  if (!csrfToken) await getAuthStatus();
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
+    credentials: "include",
+    cache: "no-store",
     headers: {
       "Content-Type": "application/json",
+      "X-CSRF-TOKEN": csrfToken!,
       ...(init.headers ?? {}),
     },
   });
 
   if (!response.ok) {
+    if (response.status === 401) {
+      csrfToken = undefined;
+      window.dispatchEvent(new Event("codepilot:session-expired"));
+      throw new Error("Your session expired. Please sign in again.");
+    }
+    if (response.status === 403) {
+      csrfToken = undefined;
+      throw new Error("Your request could not be verified. Refresh the page and try again.");
+    }
     const message = await response.text();
     throw new Error(message || `Request failed with ${response.status}`);
   }

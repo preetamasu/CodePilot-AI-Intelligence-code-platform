@@ -1,24 +1,14 @@
-import { useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowRight, Check, Code2, Eye, EyeOff, FileCode2, GitBranch, Github, MessageSquare, SearchCode } from "lucide-react";
+import { useState } from "react";
+import { ArrowLeft, ArrowRight, Check, Code2, FileCode2, GitBranch, Github, MessageSquare, SearchCode } from "lucide-react";
+import { startLogin } from "./api/codepilotApi";
 
 type Screen = "home" | "signin" | "signup";
 
 export default function Welcome() {
   const [screen, setScreen] = useState<Screen>("home");
-  const [showPassword, setShowPassword] = useState(false);
-  const [notice, setNotice] = useState("");
 
   function navigate(next: Screen) {
     setScreen(next);
-    setNotice("");
-    setShowPassword(false);
-  }
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setNotice(screen === "signup"
-      ? "Account registration is not available yet. No account was created."
-      : "Sign-in is not available yet. Your details have not been sent.");
   }
 
   return <div className="public-site">
@@ -63,13 +53,11 @@ export default function Welcome() {
         <section className="auth-form-section" aria-labelledby="auth-title">
           <button className="auth-back" onClick={() => navigate("home")}><ArrowLeft size={14} />Back to home</button>
           <div className="auth-form-title"><h2 id="auth-title">{screen === "signin" ? "Welcome back." : "Create your account."}</h2><p>{screen === "signin" ? "Sign in to your CodePilot workspace." : "Start exploring the code behind your next idea."}</p></div>
-          <form key={screen} onSubmit={submit} className="auth-form">
-            {screen === "signup" && <div className="auth-field"><label htmlFor="full-name">Full name</label><input id="full-name" name="name" autoComplete="name" placeholder="Your name" required maxLength={100} /></div>}
-            <div className="auth-field"><label htmlFor="email">Email address</label><input type="email" id="email" name="email" autoComplete="email" placeholder="you@example.com" required /></div>
-            <div className="auth-field"><label htmlFor="password">Password</label><div className="password-field"><input type={showPassword ? "text" : "password"} id="password" name="password" autoComplete={screen === "signin" ? "current-password" : "new-password"} placeholder="Enter your password" required minLength={screen === "signup" ? 12 : undefined} /><button className="icon-button" type="button" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? "Hide password" : "Show password"} title={showPassword ? "Hide password" : "Show password"}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></div>{screen === "signup" && <p className="field-hint">At least 12 characters.</p>}</div>
-            {notice && <p className="auth-notice" role="status">{notice}</p>}
-            <button className="public-primary auth-submit" type="submit">{screen === "signin" ? "Sign in" : "Create account"}<ArrowRight size={16} /></button>
-          </form>
+          <div className="auth-form">
+            <p className="auth-notice">Continue to our secure Amazon Cognito page to {screen === "signin" ? "sign in" : "sign up"}. Your password is handled by Cognito.</p>
+            <button className="public-primary auth-submit" type="button" onClick={startLogin}>Continue securely<ArrowRight size={16} /></button>
+            {screen === "signup" && <p className="field-hint">Choose “Sign up” on the next page to create your account.</p>}
+          </div>
           <p className="auth-switch">{screen === "signin" ? "New to CodePilot?" : "Already have an account?"} <button onClick={() => navigate(screen === "signin" ? "signup" : "signin")}>{screen === "signin" ? "Create an account" : "Sign in"}</button></p>
         </section>
       </div>
