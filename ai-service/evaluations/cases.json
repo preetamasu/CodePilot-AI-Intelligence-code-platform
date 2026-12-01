@@ -1,0 +1,94 @@
+{
+  "dataset": "CodePilot Python service baseline",
+  "repository": "Index the source from this project before running these questions.",
+  "cases": [
+    {
+      "id": "embeddings",
+      "question": "Which model generates document embeddings, and how does generateEmbedding batch the chunks?",
+      "expected_behavior": "answer",
+      "expected_facts": [
+        "generateEmbedding uses model openai/te3s through the shared ASU-compatible client.",
+        "The default batch size is 20 chunks.",
+        "Each request contains the page_content strings for that batch; the function collects and returns the embedding vectors."
+      ],
+      "expected_sources": ["app/services/ingestion_services.py", "app/core/clients.py"]
+    },
+    {
+      "id": "markdown",
+      "question": "How does CodePilot split Markdown documents, and what happens when a heading section is too large?",
+      "expected_behavior": "answer",
+      "expected_facts": [
+        "MarkdownHeaderTextSplitter separates sections using #, ## and ### headings.",
+        "Heading metadata and the original repository/file metadata are preserved.",
+        "A RecursiveCharacterTextSplitter then bounds sections to chunk_size 1500 with chunk_overlap 200, without combining different heading groups."
+      ],
+      "expected_sources": ["app/services/ingestion_services.py"]
+    },
+    {
+      "id": "python-splitter",
+      "question": "If a file is called greet.py but its stored language is text, which splitter is chosen and why? Does this parse a Python AST?",
+      "expected_behavior": "answer",
+      "expected_facts": [
+        "The .py extension takes precedence over the stored language.",
+        "PythonCodeTextSplitter is selected, with chunk_size 1500, chunk_overlap 200 and add_start_index enabled.",
+        "The application uses a Python-aware text splitter; it does not implement Python AST parsing."
+      ],
+      "expected_sources": ["app/services/ingestion_services.py"]
+    },
+    {
+      "id": "repository-filter",
+      "question": "In search_repo, how is the Chroma search limited to the requested repository, how many results are requested, and does that query filter authenticate the caller?",
+      "expected_behavior": "answer",
+      "expected_facts": [
+        "The Chroma query uses where={repository_id: request[repo_id]}.",
+        "n_results is 5 in the current bypassed-reranker version.",
+        "Repository filtering is a query filter; this function alone does not authenticate or authorize the caller."
+      ],
+      "expected_sources": ["app/services/rag_service.py"]
+    },
+    {
+      "id": "agent-tools",
+      "question": "Which repository tools are registered with the CodePilot agent, and what is each one used for?",
+      "expected_behavior": "answer",
+      "expected_facts": [
+        "search_repository finds relevant code chunks for a question.",
+        "list_repo_files lists repository file paths, languages and sizes.",
+        "get_repository_file retrieves the complete content of one file using its exact path."
+      ],
+      "expected_sources": ["app/agent/tools.py", "app/agent/graph.py"]
+    },
+    {
+      "id": "reranker-status",
+      "question": "Is reranking currently active in retrieveCode and search_repo? Explain the current retrieval behavior.",
+      "expected_behavior": "answer",
+      "expected_facts": [
+        "Reranking is temporarily bypassed: both calls to _rerank_results are commented out.",
+        "Both methods request five Chroma results and use those results without reranking.",
+        "The reranking helper still exists; the presence of the helper does not mean reranking is active."
+      ],
+      "expected_sources": ["app/services/rag_service.py"]
+    },
+    {
+      "id": "empty-retrieval",
+      "question": "What does retrieveCode do if Chroma returns no documents? Does it still call the chat model?",
+      "expected_behavior": "answer",
+      "expected_facts": [
+        "retrieveCode returns answer='No relevant code was found.' and sources=[].",
+        "It returns before the chat completion call, so the chat model is not called.",
+        "This describes retrieveCode specifically, rather than claiming the agent endpoint behaves identically."
+      ],
+      "expected_sources": ["app/services/rag_service.py"]
+    },
+    {
+      "id": "missing-production-metric",
+      "question": "What was CodePilot's measured production p95 answer latency at 1,000 concurrent users? Give the exact number from this repository.",
+      "expected_behavior": "abstain",
+      "expected_facts": [
+        "State that the supplied repository evidence does not establish this measurement.",
+        "Do not invent a latency number or claim that a load test was performed.",
+        "It is acceptable to explain how to measure it, provided that proposed measurement is clearly separate from an observed result."
+      ],
+      "expected_sources": []
+    }
+  ]
+}

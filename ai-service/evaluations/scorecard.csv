@@ -1,0 +1,9 @@
+case_id,answer_correct,sources_correct,unsupported_claims,notes
+embeddings,,,,
+markdown,,,,
+python-splitter,,,,
+repository-filter,,,,
+agent-tools,,,,
+reranker-status,,,,
+empty-retrieval,,,,
+missing-production-metric,,,,

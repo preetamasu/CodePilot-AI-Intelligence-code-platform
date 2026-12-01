@@ -8,15 +8,21 @@ dependencies = [
   "langchain",
   "langchain-core",
   "langchain-text-splitters",
-  "langchain-aws",
-  "langchain-groq",
-  "langchain-community",
+  "beautifulsoup4",
+  "openai",
+  "requests",
   "langgraph",
   "chromadb",
   "supabase",
-  "fastembed",
   "bedrock-agentcore",
   "aws-opentelemetry-distro>=0.20.0"
 ]
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
 [tool.agentcore]
 entrypoint = "agentcore_runtime.py"
