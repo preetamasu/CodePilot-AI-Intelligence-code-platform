@@ -1,12 +1,15 @@
+import json
+
 from langgraph.graph import StateGraph, START,END
-from app.core.clients import llm
+from app.core.clients import CHAT_MODEL, client
 from app.services.rag_service import search_repo
 from app.agent.tools import search_repository,list_repo_files,get_repository_file
 from langgraph.checkpoint.memory import MemorySaver
 from app.agent.state import CodePilotState
 from langgraph.prebuilt import ToolNode, tools_condition
 from app.schemas import RetrieveRequest2
-from langchain_core.messages import HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage, convert_to_openai_messages
+from langchain_core.utils.function_calling import convert_to_openai_tool
 
 
 memory = MemorySaver()
@@ -23,31 +26,41 @@ After you have enough evidence, write the final answer instead of calling more t
 Use at most 2 tool calls unless the user explicitly asks for deeper inspection.
 """
 
-llm_with_tools = llm.bind_tools(tools)
+openai_tools = [convert_to_openai_tool(tool) for tool in tools]
 
 def chatbot(state: CodePilotState):
 
-    tool_results_used = sum(
-        1 for message in state["messages"]
-        if isinstance(message, ToolMessage)
+    tool_results_used = 0
+    for message in reversed(state["messages"]):
+        if isinstance(message, HumanMessage):
+            break
+        if isinstance(message, ToolMessage):
+            tool_results_used += 1
+
+    response = client.chat.completions.create(
+        model=CHAT_MODEL,
+        messages=convert_to_openai_messages(state["messages"]),
+        tools=openai_tools,
+        tool_choice="none" if tool_results_used >= 2 else "auto",
+        parallel_tool_calls=False,
+        temperature=0,
+    )
+    message = response.choices[0].message
+    # ToolNode expects a LangChain AIMessage with parsed tool arguments.
+    agent_message = AIMessage(
+        content=message.content or "",
+        tool_calls=[
+            {
+                "name": call.function.name,
+                "args": json.loads(call.function.arguments),
+                "id": call.id,
+            }
+            for call in (message.tool_calls or [])
+        ],
     )
 
-    if tool_results_used >= 2:
-        response = llm.invoke(
-            state["messages"] + [
-                HumanMessage(
-                    content=(
-                        "Use the repository tool results already provided and write the final answer now. "
-                        "Do not call any more tools."
-                    )
-                )
-            ]
-        )
-    else:
-        response = llm_with_tools.invoke(state["messages"])
-
     return {
-        "messages": [response]
+        "messages": [agent_message]
     }
 
 
@@ -61,7 +74,6 @@ builder.add_node("tools",ToolNode(tools))
 builder.add_edge(START,"chatbot_node")
 builder.add_conditional_edges("chatbot_node",tools_condition)
 builder.add_edge("tools","chatbot_node")
-builder.add_edge("chatbot_node",END)
 
 graph = builder.compile(checkpointer=memory)
 

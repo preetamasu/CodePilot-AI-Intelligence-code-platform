@@ -98,13 +98,7 @@ def get_repository_file(path:str,runtime: ToolRuntime)-> str:
 
     if not files:
         return "No file with that path"
-    content = []
-    
-    content.append(
-        f"PATH: {files[0]}\n"
-        f"CONTENT: {files[0]}"
-    )
-    return content
+    return f"PATH: {files[0]['path']}\nCONTENT:\n{files[0]['content']}"
 
 
 

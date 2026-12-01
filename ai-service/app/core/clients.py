@@ -1,8 +1,7 @@
 from app.core.config import *;
 from supabase import create_client, Client
 import chromadb
-from langchain_groq import ChatGroq
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from openai import OpenAI
 
 supabase: Client = create_client(url,key)
 
@@ -12,17 +11,16 @@ chroma_client = chromadb.CloudClient(
     database= os.getenv("CHROMA_DATABASE")
 )
 
-collection = chroma_client.get_or_create_collection(name="codepilot-google-embed",embedding_function=None)
+collection = chroma_client.get_or_create_collection(name="codepilot-asu-te3s",embedding_function=None)
 
 
-llm = ChatGroq(
-          model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
-          groq_api_key=os.getenv("GROQ_API_KEY"),
-          temperature=0,
+client = OpenAI(
+    api_key=os.environ.get("ASU_API_KEY", "not-configured"),
+    base_url=os.environ.get("ASU_BASE_URL", "https://api-main.aiml.asu.edu/v1"),
+    timeout=90,
+    max_retries=2,
 )
 
-bedrock_embeddings = GoogleGenerativeAIEmbeddings(
-    model="gemini-embedding-2",
-    google_api_key=os.getenv("GOOGLE_API_KEY")
-)
+CHAT_MODEL = os.getenv("ASU_CHAT_MODEL", "openai/gpt4o")
+
 

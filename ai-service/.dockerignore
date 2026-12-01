@@ -1,0 +1,14 @@
+.git
+.venv
+venv
+__pycache__
+**/__pycache__
+*.pyc
+.env
+.env.*
+emedding_cache
+embedding_cache
+embedding-cache
+tests
+.aws-sam
+.vscode

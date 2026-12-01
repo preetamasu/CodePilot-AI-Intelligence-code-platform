@@ -7,10 +7,8 @@ chromadb
 langchain
 langchain-core
 langchain-text-splitters
-langchain-aws
-langchain-groq
+beautifulsoup4
 langgraph
-fastembed
-langchain
-langchain-community
-langchain-google-genai
+openai
+requests
+pytest
